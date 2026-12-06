@@ -6,9 +6,12 @@ transitions.
 """
 from __future__ import annotations
 
-__version__ = '0.9.1'
+__version__ = '0.9.2'
 
+import hashlib
+import io
 import logging
+from collections import OrderedDict
 from pathlib import Path
 
 import moderngl
@@ -19,6 +22,41 @@ from unicornviz.effects.base import BaseEffect, AudioData
 log = logging.getLogger(__name__)
 
 _TEXTURE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga"}
+
+#: Upper bound on decoded pixels kept across activations (RGBA bytes).  The
+#: shipped set decodes to about 188 MB, so it fits; a larger user folder
+#: falls back to decoding every time instead of growing without limit.
+_DECODE_CACHE_MAX_BYTES = 256 * 1024 * 1024
+
+#: Decoded RGBA images keyed by a hash of the file's bytes, least recently
+#: used first.  Holds CPU bytes only, never GL objects.  Render thread only.
+_DECODED: OrderedDict[str, tuple[tuple[int, int], bytes]] = OrderedDict()
+
+
+def decode_rgba(path: Path) -> tuple[tuple[int, int], bytes]:
+    """Return ``(size, rgba_bytes)`` for an image file, cached across activations.
+
+    Decoding the whole group used to cost about 510 ms on every activation
+    (audit 2026-11-27, P2-3).  The file is still read and hashed each call
+    (a few ms) so an edited file is never served stale; only the decode is
+    skipped.  RGBA rather than RGB because the GL upload of 3-component
+    rows is several times slower.  Raises whatever PIL raises on a bad file.
+    """
+    raw = path.read_bytes()
+    key = hashlib.blake2b(raw, digest_size=16).hexdigest()
+    hit = _DECODED.get(key)
+    if hit is not None:
+        _DECODED.move_to_end(key)
+        return hit
+    with Image.open(io.BytesIO(raw)) as img:
+        rgba = img.convert("RGBA")
+    entry = (rgba.size, rgba.tobytes())
+    _DECODED[key] = entry
+    total = sum(len(data) for _size, data in _DECODED.values())
+    while total > _DECODE_CACHE_MAX_BYTES and _DECODED:
+        _key, (_size, data) = _DECODED.popitem(last=False)
+        total -= len(data)
+    return entry
 
 
 def scan_groups(root: Path) -> list[list[Path]]:
@@ -112,13 +150,20 @@ void main() {
 
     vec2 uA = (uv - 0.5) / zoomA + 0.5 + panA;
     vec2 uB = (uv - 0.5) / zoomB + 0.5 + panB;
+    // Crop each texture to the screen shape instead of stretching it.
+    uA = cover_uv(uA, vec2(textureSize(texA, 0)), iResolution);
+    uB = cover_uv(uB, vec2(textureSize(texB, 0)), iResolution);
 
     vec3 a = sampleWarped(texA, uA, t, 0.004 + iTreble * 0.008, 0.1);
     vec3 b = sampleWarped(texB, uB, t, 0.004 + iBass * 0.008, 0.3);
 
-    float wipe = smoothstep(0.0, 1.0, iMix);
+    // Wipe from texA (iMix = 0, all A) to texB (iMix = 1, all B), sweeping
+    // left to right across the screen; the edge starts and ends off screen
+    // so the cycle boundary (B becomes the new A) is seamless.
+    float edge = mix(-0.2, 1.2, smoothstep(0.0, 1.0, iMix));
     float noise = fract(sin(dot(uv * 200.0, vec2(12.9898, 78.233))) * 43758.5453);
-    float blend = smoothstep(wipe - 0.15, wipe + 0.15, uv.x + (noise - 0.5) * 0.07);
+    float blend = 1.0 - smoothstep(edge - 0.15, edge + 0.15,
+                                   v_uv.x + (noise - 0.5) * 0.07);
 
     vec3 col = mix(a, b, blend);
 
@@ -208,8 +253,8 @@ class TextureShowcase(BaseEffect):
         gi = int(self.rng.integers(len(groups)))
         for path in groups[gi]:
             try:
-                img = Image.open(path).convert("RGB")
-                tex = self.ctx.texture(img.size, 3, img.tobytes())
+                size, data = decode_rgba(path)
+                tex = self.ctx.texture(size, 4, data)
                 tex.filter = moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR
                 tex.build_mipmaps()
                 self._textures.append(tex)
