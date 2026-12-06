@@ -1,6 +1,6 @@
 # textures-01 — Texture Showcase
 
-**Version 0.9.0**
+**Version 0.9.1**
 
 
 A drop-in effect for [unicorn-viz](https://github.com/iDoMeteor/unicorn-viz).
@@ -55,6 +55,7 @@ No dedicated hotkeys.  Standard `+`/`-` adjust `speed`.
 
 ## Changelog
 
+- **0.9.1** — Speed changes no longer jump the picture: the showcase declares `SPEED_TIME_BIAS` / `SPEED_TIME_SCALE` 1 / 0, so core's `apply_speed` leaves its clock alone (audit 2026-11-26).
 - **0.9.0** — added 12 real high-resolution space photographs (nebulae,
   galaxies, star clusters, solar flares, planetary imagery) from the NASA
   Image and Video Library — public domain (CC0), sourced via the
