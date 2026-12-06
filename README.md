@@ -1,6 +1,6 @@
 # textures-01 — Texture Showcase
 
-**Version 0.9.2**
+**Version 0.9.3**
 
 
 A drop-in effect for [unicorn-viz](https://github.com/iDoMeteor/unicorn-viz).
@@ -38,7 +38,7 @@ texture_dirs   = "assets/textures"  # comma-separated list of image directories
 
 Place `.png`, `.jpg`, or `.webp` files in any directory listed in `texture_dirs`. They will be picked up automatically on the next run.
 
-Images keep their shape: each one is scaled to cover the screen and the overflow is cropped, never stretched. Decoded images stay in memory between activations (up to 256 MiB, least recently used dropped first); an edited file is noticed because the cache is keyed by the file's contents.
+Images keep their shape: each one is scaled to cover the screen and the overflow is cropped, never stretched. Decoded images stay in memory between activations (up to 256 MiB, least recently used dropped first); an edited file is noticed because the cache is keyed by the file's contents. The first time a group is shown its images decode on a background thread and the effect stays black until they are ready (well under a second for the shipped set); the render thread only uploads them.
 
 ## Hotkeys
 
@@ -57,6 +57,7 @@ No dedicated hotkeys.  Standard `+`/`-` adjust `speed`.
 
 ## Changelog
 
+- **0.9.3** — The first activation of a texture group no longer freezes the picture: its images decode on a background thread and the effect draws black until they are ready, then uploads them on the render thread (about 490 ms of decode on the render thread for the shipped group, now about 10 ms). Two quick activations of the same group share one decode; repeat activations still install at once from the 256 MiB cache (audit 2026-11-27, P2-3).
 - **0.9.2** — Each texture now wipes in left to right from the one before it (the wipe ran backwards with a hard cut on every change), textures are cropped to the screen shape instead of stretched, and decoded images are cached across activations (bounded at 256 MiB): a repeat activation takes about 80 ms instead of about 500 ms (audit 2026-11-27, P2-1 to P2-3).
 - **0.9.1** — Speed changes no longer jump the picture: the showcase declares `SPEED_TIME_BIAS` / `SPEED_TIME_SCALE` 1 / 0, so core's `apply_speed` leaves its clock alone (audit 2026-11-26).
 - **0.9.0** — added 12 real high-resolution space photographs (nebulae,
